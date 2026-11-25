@@ -186,20 +186,30 @@ function slowClip(src: string, rate: number): { source: CanvasSource; dispose: (
     );
     video.addEventListener("error", () => resolve(), { once: true });
   });
-  let last = -1;
+  // Copied only when a new frame has been presented (the first one as soon
+  // as there is one). currentTime moves on every display frame, so a check
+  // on it copied this clip, at half speed twelve frames a second, at the
+  // display rate.
+  let frameWaiting = true;
+  const onFrame = () => {
+    frameWaiting = true;
+    frameCallback = video.requestVideoFrameCallback(onFrame);
+  };
+  let frameCallback = video.requestVideoFrameCallback(onFrame);
   return {
     source: {
       canvas,
       animated: true,
       ready,
       update: () => {
-        if (!ctx || video.readyState < 2 || video.currentTime === last) return false;
-        last = video.currentTime;
+        if (!ctx || !frameWaiting || video.readyState < 2) return false;
+        frameWaiting = false;
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         return true;
       },
     },
     dispose: () => {
+      video.cancelVideoFrameCallback(frameCallback);
       video.pause();
       video.removeAttribute("src");
       video.load();

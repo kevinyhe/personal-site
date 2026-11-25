@@ -387,7 +387,9 @@ type LayerState = {
   // video only
   video?: HTMLVideoElement;
   videoReady?: boolean;
-  lastVideoTime?: number;
+  /** A new frame has been presented since the texture last took one. */
+  videoFrameWaiting?: boolean;
+  videoFrameCallback?: number;
   // canvas only
   source?: CanvasSource;
   shared?: CanvasTexture;
@@ -771,6 +773,7 @@ export function createBarCanvas(
   const releaseVideo = (st: LayerState) => {
     const v = st.video;
     if (!v) return;
+    if (st.videoFrameCallback !== undefined) v.cancelVideoFrameCallback(st.videoFrameCallback);
     v.pause();
     v.removeAttribute("src");
     v.innerHTML = "";
@@ -834,10 +837,18 @@ export function createBarCanvas(
         config: layer.config,
         video,
         videoReady: false,
-        lastVideoTime: -1,
+        videoFrameWaiting: false,
         width: 1920,
         height: 1080,
       };
+      // Uploads wait for a new frame. currentTime moves on every display
+      // frame while a clip plays, so a check on it uploaded these 24fps
+      // clips at the display rate, two and a half times over at 60Hz.
+      const onFrame = () => {
+        st.videoFrameWaiting = true;
+        st.videoFrameCallback = video.requestVideoFrameCallback(onFrame);
+      };
+      st.videoFrameCallback = video.requestVideoFrameCallback(onFrame);
       let settled = false;
       const onReady = () => {
         if (settled || video.readyState < video.HAVE_CURRENT_DATA) return;
@@ -964,10 +975,8 @@ export function createBarCanvas(
 
   const updateVideoTexture = (st: LayerState) => {
     const v = st.video;
-    if (!v || !st.videoReady || v.readyState < v.HAVE_CURRENT_DATA) return;
-    const t = v.currentTime;
-    if (t === st.lastVideoTime) return;
-    st.lastVideoTime = t;
+    if (!v || !st.videoReady || !st.videoFrameWaiting || v.readyState < v.HAVE_CURRENT_DATA) return;
+    st.videoFrameWaiting = false;
     try {
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, v);
     } catch {
@@ -1144,7 +1153,7 @@ export function createBarCanvas(
       return true;
     }
     const v = st.video;
-    st.lastVideoTime = -1;
+    st.videoFrameWaiting = true;
     if (v && st.videoReady && v.readyState >= v.HAVE_CURRENT_DATA) {
       try {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, v);
