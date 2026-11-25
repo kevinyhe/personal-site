@@ -8122,11 +8122,18 @@ void main() {
       };
 
       window.addEventListener("pointermove", onPointerMove, { passive: true });
-      // Scroll drives the CRT scene (and the halftone dissolve uniform), so
-      // it must hold the render loop at full rate; trackpad scrolling fires
-      // no pointermove, which left the canvas at the 30fps idle rate while
-      // the DOM transform around it ran at display rate.
-      window.addEventListener("scroll", markInteraction, { passive: true });
+      // Scroll holds the loop at full rate only while the camera is out of
+      // the glass (see recentlyActive), where it drives the CRT scene and
+      // the halftone dissolve; trackpad scrolling fires no pointermove,
+      // which left that at the 30fps idle rate while the DOM transform
+      // around it ran at display rate. Anywhere else the page scrolls with
+      // the tree at the idle rate: its leaves at 60fps were more than a
+      // laptop's GPU had to spare beside the valley.
+      let lastScrollTime = Number.NEGATIVE_INFINITY;
+      const markScroll = () => {
+        lastScrollTime = performance.now();
+      };
+      window.addEventListener("scroll", markScroll, { passive: true });
       window.addEventListener("pointerleave", onPointerLeave);
       window.addEventListener("blur", onPointerLeave);
       finePointerQuery.addEventListener("change", onPointerCapabilityChange);
@@ -8142,6 +8149,10 @@ void main() {
       let introComplete = prefersReducedMotion;
       let lastRenderedAt = 0;
       const idleFrameInterval = 1000 / 30;
+      // Frame start times sit on the display's beat, give or take a fraction
+      // of a millisecond, so a two-frame gap at 60Hz can come in just under
+      // idleFrameInterval and would skip to a third frame without this.
+      const idleFrameSlack = 2;
       const activeFrameWindow = 260;
 
       // Scroll-driven orbit (sceneFx.orbit, radians about the hero target's
@@ -8290,7 +8301,12 @@ void main() {
       );
       mountObserver.observe(mount);
 
-      const animate = () => {
+      // frameTime is the frame's start (the rAF timestamp), the same for every
+      // callback in the frame. The idle rate is counted on it, not on the
+      // moment this callback runs: while the page scrolls, Lenis and the
+      // scroll triggers run first and push that moment around by
+      // milliseconds, which made the 30fps rate a mix of 30 and 20.
+      const animate = (frameTime: number) => {
         if (disposed) return;
         const now = performance.now();
         if (
@@ -8318,7 +8334,8 @@ void main() {
             Math.abs(pointerParallaxSmooth.vy) > 0.001);
         const recentlyActive =
           now - lastInteractionTime < activeFrameWindow ||
-          now - lastPointerTime < activeFrameWindow;
+          now - lastPointerTime < activeFrameWindow ||
+          (crtAmount() > 0.001 && now - lastScrollTime < activeFrameWindow);
         const shouldRenderFullRate =
           !reportedReady ||
           !introComplete ||
@@ -8329,12 +8346,12 @@ void main() {
         if (
           !shouldRenderFullRate &&
           lastRenderedAt > 0 &&
-          now - lastRenderedAt < idleFrameInterval
+          frameTime - lastRenderedAt < idleFrameInterval - idleFrameSlack
         ) {
           return;
         }
 
-        lastRenderedAt = now;
+        lastRenderedAt = frameTime;
         const dt = Math.min(0.033, clock.getDelta());
         const elapsed = clock.elapsedTime;
         voidBackdropUniforms.uTime.value = elapsed * VOID_BACKDROP_SPEED;
@@ -8578,7 +8595,7 @@ void main() {
         }
       };
       stopLoadingLoop();
-      animate();
+      animate(performance.now());
 
       cleanup = () => {
         stopLoadingLoop();
@@ -8587,7 +8604,7 @@ void main() {
         document.removeEventListener("visibilitychange", wakeLoop);
         removeViewportResize();
         window.removeEventListener("pointermove", onPointerMove);
-        window.removeEventListener("scroll", markInteraction);
+        window.removeEventListener("scroll", markScroll);
         window.removeEventListener("pointerleave", onPointerLeave);
         window.removeEventListener("blur", onPointerLeave);
         finePointerQuery.removeEventListener(
