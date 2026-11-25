@@ -403,6 +403,7 @@ type CanvasTexture = {
   uploadedH: number;
   uploadedAt: number; // stamp of the last upload
   dirtyAt: number; // stamp of the last tick whose update() redrew the canvas
+  shownAt: number; // stamp of the last tick one of its layers was on screen
 };
 
 type Internals = {
@@ -647,14 +648,14 @@ export function createBarCanvas(
   resizeObserver.observe(canvas);
   applySize(Math.round(canvas.offsetWidth * dpr()), Math.round(canvas.offsetHeight * dpr()));
 
-  const setVideosPlaying = (play: boolean) => {
+  // A clip plays while the engine runs and its own layer is on screen (as
+  // last measured, see measureView).
+  const syncVideos = () => {
     for (const st of states) {
       if (st.type !== "video" || !st.video) continue;
-      if (play) {
-        if (st.video.paused) st.video.play().catch(() => {});
-      } else if (!st.video.paused) {
-        st.video.pause();
-      }
+      const play = running() && layerOnScreen(st);
+      if (play && st.video.paused) st.video.play().catch(() => {});
+      else if (!play && !st.video.paused) st.video.pause();
     }
   };
 
@@ -676,7 +677,9 @@ export function createBarCanvas(
     const due = now - lastDrawAt >= frameInterval - 1;
     if (due) {
       lastDrawAt = now;
+      measureView();
       advanceSources(now);
+      syncVideos();
     }
     if (due || drawOwed) {
       drawOwed = false;
@@ -708,7 +711,8 @@ export function createBarCanvas(
       visible = entries[0]?.isIntersecting ?? false;
       if (was === visible) return;
       if (paused) return;
-      setVideosPlaying(visible);
+      measureView();
+      syncVideos();
       if (visible) startDrawing();
       else stopLoop();
     },
@@ -751,6 +755,7 @@ export function createBarCanvas(
       uploadedH: -1,
       uploadedAt: -1,
       dirtyAt: -1,
+      shownAt: -1,
     };
     canvasTextures.set(c, entry);
     return entry;
@@ -958,11 +963,16 @@ export function createBarCanvas(
     lastTickAt = now;
     clockSec += dt;
     const stamp = ++uploadStamp;
-    // Two passes. First every source redraws its own canvas; a source with no
-    // update() is a second view of another layer's canvas (the mirrored tree),
-    // and one that returns false says it skipped this frame.
+    for (const st of states) {
+      if (st.type === "canvas" && st.shared && layerOnScreen(st)) st.shared.shownAt = stamp;
+    }
+    // Two passes. First every source with a layer on screen redraws its own
+    // canvas; a source with no update() is a second view of another layer's
+    // canvas (the mirrored tree), and one that returns false says it skipped
+    // this frame.
     for (const st of states) {
       if (st.type !== "canvas" || !st.source?.animated || !st.source.update) continue;
+      if (st.shared && st.shared.shownAt !== stamp) continue;
       const redrew = st.source.update(clockSec, dt);
       if (redrew !== false && st.shared) st.shared.dirtyAt = stamp;
     }
@@ -1000,6 +1010,40 @@ export function createBarCanvas(
   ): NonNullable<BarLayerConfig[K]> => {
     const v = cfg[key];
     return (v !== undefined ? v : defaults[key]) as NonNullable<BarLayerConfig[K]>;
+  };
+
+  // The screen, half a screen more each way, in this canvas's pixels (y
+  // down). A layer wholly outside it is not drawn, its video does not play
+  // and its canvas source does not redraw: these canvases are up to two
+  // screens tall, and a cloud or a precinct off the top of the screen was
+  // costing as much as one on it. The margin covers the frame the read can
+  // trail the scroll by, and a clip's start.
+  const SCREEN_MARGIN = 0.5;
+  const view = { left: 0, right: 0, top: 0, bottom: 0 };
+  const measureView = () => {
+    const rect = canvas.getBoundingClientRect();
+    const sx = pixelW / rect.width;
+    const sy = pixelH / rect.height;
+    const mx = window.innerWidth * SCREEN_MARGIN;
+    const my = window.innerHeight * SCREEN_MARGIN;
+    view.left = (-mx - rect.left) * sx;
+    view.right = (window.innerWidth + mx - rect.left) * sx;
+    view.top = (-my - rect.top) * sy;
+    view.bottom = (window.innerHeight + my - rect.top) * sy;
+  };
+  // Touch draws every layer unscissored (the field moves bars past their
+  // boxes), so there every layer counts as on screen.
+  const layerOnScreen = (st: LayerState): boolean => {
+    if (touch) return true;
+    const cfg = st.config;
+    const x = toPx(pick(cfg, "x"), pixelW);
+    const y = toPx(pick(cfg, "y"), pixelH);
+    return (
+      x < view.right &&
+      x + toPx(pick(cfg, "width"), pixelW) > view.left &&
+      y < view.bottom &&
+      y + toPx(pick(cfg, "height"), pixelH) > view.top
+    );
   };
 
   const drawLayer = (st: LayerState, l: Locs) => {
@@ -1118,6 +1162,7 @@ export function createBarCanvas(
     if (destroyed || contextLost || !states.length || pixelW === 0 || pixelH === 0) return;
     const l = loc;
     if (!l) return;
+    measureView();
     gl.disable(gl.SCISSOR_TEST);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -1126,6 +1171,7 @@ export function createBarCanvas(
     if (!touch) gl.enable(gl.SCISSOR_TEST);
     for (const st of states) {
       if (st.type === "video" && !st.videoReady) continue;
+      if (!layerOnScreen(st)) continue;
       drawLayer(st, l);
     }
     gl.disable(gl.SCISSOR_TEST);
@@ -1235,7 +1281,8 @@ export function createBarCanvas(
       // are holding dead textures.
       if (glGen > 0 && !contextLost) rebuildTextures();
       if (visible && !paused) {
-        setVideosPlaying(true);
+        measureView();
+        syncVideos();
         startDrawing();
       }
     }),
@@ -1297,13 +1344,10 @@ export function createBarCanvas(
     setPaused: (p) => {
       if (paused === p) return;
       paused = p;
-      if (p) {
-        stopLoop();
-        setVideosPlaying(false);
-      } else if (visible) {
-        setVideosPlaying(true);
-        startDrawing();
-      }
+      measureView();
+      syncVideos();
+      if (p) stopLoop();
+      else if (visible) startDrawing();
     },
   };
 
