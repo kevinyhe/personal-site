@@ -1028,7 +1028,9 @@ export function createBarCanvas(
   // and its canvas source does not redraw: these canvases are up to two
   // screens tall, and a cloud or a precinct off the top of the screen was
   // costing as much as one on it. The margin covers the frame the read can
-  // trail the scroll by, and a clip's start.
+  // trail the scroll by, and a clip's start. The view also stops at the
+  // canvas's own edges: a flock waiting just off the side between crossings
+  // (ValleyTransition.tsx) is never drawn, so it need not play.
   const SCREEN_MARGIN = 0.5;
   const view = { left: 0, right: 0, top: 0, bottom: 0 };
   const measureView = () => {
@@ -1037,10 +1039,10 @@ export function createBarCanvas(
     const sy = pixelH / rect.height;
     const mx = window.innerWidth * SCREEN_MARGIN;
     const my = window.innerHeight * SCREEN_MARGIN;
-    view.left = (-mx - rect.left) * sx;
-    view.right = (window.innerWidth + mx - rect.left) * sx;
-    view.top = (-my - rect.top) * sy;
-    view.bottom = (window.innerHeight + my - rect.top) * sy;
+    view.left = Math.max((-mx - rect.left) * sx, 0);
+    view.right = Math.min((window.innerWidth + mx - rect.left) * sx, pixelW);
+    view.top = Math.max((-my - rect.top) * sy, 0);
+    view.bottom = Math.min((window.innerHeight + my - rect.top) * sy, pixelH);
   };
   // Touch draws every layer unscissored (the field moves bars past their
   // boxes), so there every layer counts as on screen.
