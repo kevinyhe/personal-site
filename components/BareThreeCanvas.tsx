@@ -3449,6 +3449,9 @@ class CanopyOcclusion {
   }
 }
 
+/** The longest the tree build runs before it lets the page draw a frame. */
+const TREE_BUILD_SLICE_MS = 30;
+
 export class WeepingCherryGenerator {
   group = new THREE.Group();
   branchMesh: THREE.Mesh | null = null;
@@ -3476,6 +3479,7 @@ export class WeepingCherryGenerator {
   // Set by generateSpray: the blossom pass dresses a spray as clusters
   // with wood showing between them, not as the canopy's unbroken sleeves.
   private sprayMode = false;
+  private sliceStart = 0;
 
   private params = {
     trunkHeight: 5.15,
@@ -3492,6 +3496,19 @@ export class WeepingCherryGenerator {
   constructor(private options: TreeOptions = {}) {
     this.rng = makeRng(options.seed ?? INTRO_TREE_SEED);
     this.quality = resolveSceneQuality(options.quality ?? "auto");
+  }
+
+  private sliceSpent() {
+    return performance.now() - this.sliceStart >= TREE_BUILD_SLICE_MS;
+  }
+
+  // Resumes after the frame is drawn, not inside its rAF callbacks, where
+  // the next slice would hold that frame back.
+  private async yieldToFrame() {
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => setTimeout(resolve, 0)),
+    );
+    this.sliceStart = performance.now();
   }
 
   private rand(min: number, max: number) {
@@ -3520,15 +3537,18 @@ export class WeepingCherryGenerator {
 
   // Phased so the page can draw between the heavy steps: each `await
   // onPhase()` yields a frame to the loading loop (the television with the
-  // bar) and bumps the progress bar. Phase timings land on
+  // bar) and bumps the progress bar. Inside the slow steps the loops also
+  // yield a frame every TREE_BUILD_SLICE_MS, without bumping the bar. Phase timings land on
   // window.__treeBuildTimings for profiling.
   async generate(onPhase?: () => Promise<void>) {
     const timings: Record<string, number> = {};
     let phaseStart = performance.now();
+    this.sliceStart = phaseStart;
     const phase = async (name: string) => {
       timings[name] = Math.round(performance.now() - phaseStart);
       await onPhase?.();
       phaseStart = performance.now();
+      this.sliceStart = phaseStart;
     };
     this.group.name = "Procedural Weeping Cherry Tree";
     // Frozen placement, chosen live with the ?tune panel. Lifted 2.25u and
@@ -3550,7 +3570,7 @@ export class WeepingCherryGenerator {
     const primaries = this.createPrimaryBranches(trunk);
     const secondaries = this.createChildLayer(primaries, 2);
     const tertiaries = this.createChildLayer(secondaries, 3);
-    this.createTerminalTwigs([...secondaries, ...tertiaries]);
+    await this.createTerminalTwigs([...secondaries, ...tertiaries]);
     this.ensureTerminalProgression([
       ...primaries,
       ...secondaries,
@@ -3564,9 +3584,9 @@ export class WeepingCherryGenerator {
     this.applySagging(trunk);
     this.computeWindChains(trunk);
     await phase("radii");
-    this.buildBranchMesh();
+    await this.buildBranchMesh();
     await phase("branchMesh");
-    this.buildBlossomMeshes();
+    await this.buildBlossomMeshes();
     await phase("blossoms");
     this.buildPetals();
     timings.petals = Math.round(performance.now() - phaseStart);
@@ -3612,10 +3632,12 @@ export class WeepingCherryGenerator {
   async generateSpray(onPhase?: () => Promise<void>) {
     const timings: Record<string, number> = {};
     let phaseStart = performance.now();
+    this.sliceStart = phaseStart;
     const phase = async (name: string) => {
       timings[name] = Math.round(performance.now() - phaseStart);
       await onPhase?.();
       phaseStart = performance.now();
+      this.sliceStart = phaseStart;
     };
     this.group.name = "Procedural cherry spray";
     this.sprayMode = true;
@@ -3641,9 +3663,9 @@ export class WeepingCherryGenerator {
     this.applySagging(stem);
     this.computeWindChains(stem);
     await phase("radii");
-    this.buildBranchMesh();
+    await this.buildBranchMesh();
     await phase("branchMesh");
-    this.buildBlossomMeshes();
+    await this.buildBlossomMeshes();
     await phase("blossoms");
     (window as unknown as Record<string, unknown>).__sprayBuildTimings = timings;
 
@@ -4189,8 +4211,9 @@ export class WeepingCherryGenerator {
     return created;
   }
 
-  private createTerminalTwigs(parents: Branch[]) {
+  private async createTerminalTwigs(parents: Branch[]) {
     for (const parent of parents) {
+      if (this.sliceSpent()) await this.yieldToFrame();
       const count = this.int(
         parent.depth === 2 ? 6 : 7,
         parent.depth === 2 ? 8 : 10,
@@ -4898,10 +4921,13 @@ export class WeepingCherryGenerator {
     }
   }
 
-  private buildBranchMesh() {
+  private async buildBranchMesh() {
     const builder = new BranchGeometryBuilder();
     builder.reserve(this.branches);
-    for (const branch of this.branches) builder.append(branch);
+    for (const branch of this.branches) {
+      if (this.sliceSpent()) await this.yieldToFrame();
+      builder.append(branch);
+    }
     const geometry = builder.build();
     const textures = createBarkTextures();
     const material = new THREE.MeshStandardMaterial({
@@ -4934,7 +4960,7 @@ export class WeepingCherryGenerator {
   // puffs overlap into unbroken pink sleeves; dark wood stays visible only
   // on the trunk and the innermost limb runs. No tip bias, no canopy-lobe
   // scatter — the lobes only steered branch growth.
-  private createBlossomPlacements() {
+  private async createBlossomPlacements() {
     const flowers: BlossomPlacement[] = [];
     // Low-poly open-flower variant for the smallest/deepest instances.
     const flowersLow: BlossomPlacement[] = [];
@@ -5179,6 +5205,7 @@ export class WeepingCherryGenerator {
 
     for (const run of shuffledRuns) {
       if (budgetDone()) break;
+      if (this.sliceSpent()) await this.yieldToFrame();
       const branchLength = run.branch.curve.getLength();
       // Continuous overlapping walk from the run start to the branch tip,
       // spacing jittered +-20% so the sleeve stays organic.
@@ -5199,10 +5226,10 @@ export class WeepingCherryGenerator {
   // blossom bakes the branch wind vec4 pair evaluated at its spur t (see
   // getBranchWindVectors), so the shader reproduces the exact displacement
   // of the branch point it grows from.
-  private buildBlossomMeshes() {
+  private async buildBlossomMeshes() {
     const { flowers, flowersLow, halves, buds } =
-      this.createBlossomPlacements();
-    this.bakeCanopyOcclusion([flowers, flowersLow, halves, buds]);
+      await this.createBlossomPlacements();
+    await this.bakeCanopyOcclusion([flowers, flowersLow, halves, buds]);
     this.petalDetailTexture = createPetalDetailTexture();
     // Raised emissive lift for the dark void scene: clusters luminesce
     // slightly against the black background instead of relying on skylight.
@@ -5324,13 +5351,14 @@ export class WeepingCherryGenerator {
   // into a bent normal and an openness. Also darkens the bark buried inside
   // the canopy, which otherwise reads as brightly lit wood behind a dense
   // sleeve of flowers.
-  private bakeCanopyOcclusion(groups: BlossomPlacement[][]) {
+  private async bakeCanopyOcclusion(groups: BlossomPlacement[][]) {
     const all: BlossomPlacement[] = [];
     for (const group of groups) for (const p of group) all.push(p);
     if (all.length === 0) return;
     const occlusion = new CanopyOcclusion(all);
     const depths = new Float32Array(all.length);
     for (let i = 0; i < all.length; i += 1) {
+      if (i % 256 === 0 && this.sliceSpent()) await this.yieldToFrame();
       depths[i] = occlusion.meanDepth(all[i].position);
     }
     occlusion.solveExtinction(depths);
@@ -5342,7 +5370,9 @@ export class WeepingCherryGenerator {
     const ky = keyDir.y / groupScale.y;
     const kz = keyDir.z / groupScale.z;
     const klen = Math.hypot(kx, ky, kz) || 1;
-    for (const placement of all) {
+    for (let i = 0; i < all.length; i += 1) {
+      if (i % 256 === 0 && this.sliceSpent()) await this.yieldToFrame();
+      const placement = all[i];
       occlusion.sample(placement.position, placement.shade);
       const keySh = occlusion.keyShadow(
         placement.position,
@@ -5378,6 +5408,7 @@ export class WeepingCherryGenerator {
     const stride = 3;
     let f = 1;
     for (let i = 0; i < colors.count; i += 1) {
+      if (i % 4096 === 0 && this.sliceSpent()) await this.yieldToFrame();
       const i3 = i * 3;
       if (i % stride === 0) {
         point.set(pos[i3], pos[i3 + 1], pos[i3 + 2]);
