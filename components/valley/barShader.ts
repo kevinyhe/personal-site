@@ -52,6 +52,9 @@ export type CanvasSource = {
   ready?: Promise<void>;
   dispose?: () => void;
   animated: boolean;
+  // For a source drawn from a clip: the engine plays it on the same terms as
+  // its own video layers.
+  setPlaying?: (play: boolean) => void;
 };
 
 export type BarLayer =
@@ -649,14 +652,22 @@ export function createBarCanvas(
   applySize(Math.round(canvas.offsetWidth * dpr()), Math.round(canvas.offsetHeight * dpr()));
 
   // A clip plays while the engine runs and its own layer is on screen (as
-  // last measured, see measureView).
-  const syncVideos = () => {
+  // last measured, see measureView). A canvas source drawn from a clip plays
+  // while any of its layers is.
+  const sourcesWanted = new Map<CanvasSource, boolean>();
+  const syncClips = () => {
+    sourcesWanted.clear();
     for (const st of states) {
-      if (st.type !== "video" || !st.video) continue;
       const play = running() && layerOnScreen(st);
+      if (st.type === "canvas" && st.source?.setPlaying) {
+        sourcesWanted.set(st.source, play || (sourcesWanted.get(st.source) ?? false));
+        continue;
+      }
+      if (st.type !== "video" || !st.video) continue;
       if (play && st.video.paused) st.video.play().catch(() => {});
       else if (!play && !st.video.paused) st.video.pause();
     }
+    for (const [source, play] of sourcesWanted) source.setPlaying?.(play);
   };
 
   const running = () => visible && !paused && !destroyed && !contextLost;
@@ -679,7 +690,7 @@ export function createBarCanvas(
       lastDrawAt = now;
       measureView();
       advanceSources(now);
-      syncVideos();
+      syncClips();
     }
     if (due || drawOwed) {
       drawOwed = false;
@@ -712,7 +723,7 @@ export function createBarCanvas(
       if (was === visible) return;
       if (paused) return;
       measureView();
-      syncVideos();
+      syncClips();
       if (visible) startDrawing();
       else stopLoop();
     },
@@ -1282,7 +1293,7 @@ export function createBarCanvas(
       if (glGen > 0 && !contextLost) rebuildTextures();
       if (visible && !paused) {
         measureView();
-        syncVideos();
+        syncClips();
         startDrawing();
       }
     }),
@@ -1345,7 +1356,7 @@ export function createBarCanvas(
       if (paused === p) return;
       paused = p;
       measureView();
-      syncVideos();
+      syncClips();
       if (p) stopLoop();
       else if (visible) startDrawing();
     },

@@ -179,7 +179,6 @@ function slowClip(src: string, rate: number): { source: CanvasSource; dispose: (
       "loadeddata",
       () => {
         video.playbackRate = rate;
-        void video.play().catch(() => undefined);
         resolve();
       },
       { once: true },
@@ -206,6 +205,10 @@ function slowClip(src: string, rate: number): { source: CanvasSource; dispose: (
         frameWaiting = false;
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         return true;
+      },
+      setPlaying: (play) => {
+        if (play && video.paused) void video.play().catch(() => undefined);
+        else if (!play && !video.paused) video.pause();
       },
     },
     dispose: () => {
