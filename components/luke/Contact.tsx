@@ -92,6 +92,8 @@ export default function Contact(): JSX.Element {
   const panel = useRef<HTMLDivElement | null>(null);
   const cover = useRef<HTMLDivElement | null>(null);
   const statues = useRef<HTMLDivElement | null>(null);
+  const statuesCut = useRef<HTMLDivElement | null>(null);
+  const statuesInCut = useRef<HTMLDivElement | null>(null);
   const disc = useRef<HTMLDivElement | null>(null);
 
   const tvUp = useTvUp();
@@ -120,19 +122,58 @@ export default function Contact(): JSX.Element {
     // this section is in (app/page.tsx's z-10) is not a layer of its own
     // while it opens, so the cover stays under the page above and the
     // inside goes over it. The ground inside is a disc made at its full
-    // size and scaled down, so it is never painted again either.
+    // size and scaled down, so it is never painted again either. The
+    // statues are cut by a round box, moved one way while what is in it is
+    // moved back the other: a clip-path circle on them had the browser paint
+    // a mask as big as the statues every frame. Moved by left and top, not
+    // scaled like the disc or translated: through a transform the statues'
+    // bars came out a part of a pixel wider. The browser puts that box's
+    // edge on whole device pixels, so the three circles (it, the panel's and
+    // the disc) share a centre and radius put there too: a part of a pixel
+    // apart, they left a dark rim.
     const prev = el.previousElementSibling ?? el.parentElement?.previousElementSibling ?? null;
     const above = prev instanceof HTMLElement ? prev : null;
     const block = el.parentElement;
     const coverEl = cover.current;
     const layer = statues.current;
     const discEl = disc.current;
+    const cutEl = statuesCut.current;
+    const inCutEl = statuesInCut.current;
+    const snap = (v: number): number => Math.round(v * window.devicePixelRatio) / window.devicePixelRatio;
+    // Measured when ScrollTrigger refreshes, not every frame: half the
+    // section's width, and how far the statues' layer starts above it.
+    let half = 0;
+    let layerTop = 0;
+    const measure = (): void => {
+      const box = el.getBoundingClientRect();
+      half = box.width / 2;
+      layerTop = layer ? layer.getBoundingClientRect().top - box.top : 0;
+    };
+    measure();
+    let cutting = false;
+    const cutStatues = (r: number, cx: number, cy: number): void => {
+      if (!layer || !cutEl || !inCutEl) return;
+      if (r === 0) {
+        if (!cutting) return;
+        cutting = false;
+        Object.assign(cutEl.style, { left: "", top: "", width: "", height: "", borderRadius: "", overflow: "" });
+        Object.assign(inCutEl.style, { left: "", top: "" });
+        return;
+      }
+      if (!cutting) {
+        cutting = true;
+        Object.assign(cutEl.style, { borderRadius: "50%", overflow: "hidden" });
+      }
+      const x = snap(cx - r);
+      const y = snap(cy - r);
+      Object.assign(cutEl.style, { left: `${x}px`, top: `${y}px`, width: `${2 * r}px`, height: `${2 * r}px` });
+      Object.assign(inCutEl.style, { left: `${-x}px`, top: `${-y}px` });
+    };
     let discRadius = 0;
     const sizeDisc = (radius: number): void => {
       if (!discEl || radius === discRadius) return;
       discRadius = radius;
-      const px = `${radius.toFixed(1)}px`;
-      Object.assign(discEl.style, { width: `${(2 * radius).toFixed(1)}px`, height: `${(2 * radius).toFixed(1)}px`, marginLeft: `-${px}`, marginTop: `-${px}` });
+      Object.assign(discEl.style, { width: `${2 * radius}px`, height: `${2 * radius}px`, marginLeft: `${-radius}px`, marginTop: `${-radius}px` });
     };
     const raise = (on: boolean): void => {
       if (block) block.style.zIndex = on ? "auto" : "";
@@ -156,17 +197,23 @@ export default function Contact(): JSX.Element {
         raise(false);
         sheet.style.clipPath = t >= 1 ? "none" : "circle(0px at 50% 0px)";
         if (layer) layer.style.clipPath = t >= 1 ? STATUES_OPEN : "circle(0px at 50% 0px)";
+        cutStatues(0, 0, 0);
         shut();
         return;
       }
-      const cy = t * h;
+      const radius = snap(r);
+      const cx = snap(half);
+      const cy = snap(t * h);
       raise(true);
       if (above) above.style.clipPath = "";
-      sheet.style.clipPath = `circle(${r.toFixed(1)}px at 50% ${cy.toFixed(1)}px)`;
-      if (layer) layer.style.clipPath = `circle(${r.toFixed(1)}px at 50% ${(cy - layer.offsetTop).toFixed(1)}px)`;
+      sheet.style.clipPath = `circle(${radius}px at ${cx}px ${cy}px)`;
+      if (layer) {
+        layer.style.clipPath = "none";
+        cutStatues(radius, cx, cy - layerTop);
+      }
       if (discEl) {
         sizeDisc(full);
-        discEl.style.transform = `translate3d(0, ${cy.toFixed(1)}px, 0) scale(${(r / full).toFixed(5)})`;
+        discEl.style.transform = `translate3d(${cx - half}px, ${cy}px, 0) scale(${radius / full})`;
       }
     };
     // The cover is the page above's colour, which turns with the cloud's.
@@ -182,7 +229,10 @@ export default function Contact(): JSX.Element {
         start: "top bottom",
         end: "top top",
         onUpdate: (s) => grow(s.progress),
-        onRefresh: (s) => grow(s.progress),
+        onRefresh: (s) => {
+          measure();
+          grow(s.progress);
+        },
       });
 
       gsap.from("[data-letter]", {
@@ -290,6 +340,7 @@ export default function Contact(): JSX.Element {
       if (above) above.style.clipPath = "";
       if (coverEl) coverEl.style.visibility = "";
       if (layer) layer.style.clipPath = STATUES_OPEN;
+      cutStatues(0, 0, 0);
     };
   }, [tvUp]);
 
@@ -329,11 +380,15 @@ export default function Contact(): JSX.Element {
           lay over that spot the whole way down). Adam's hand crosses the
           cherub under God. */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 -top-[100vh] bottom-0 z-[2] overflow-hidden opacity-[0.45]" ref={statues} style={{ clipPath: STATUES_OPEN }}>
-        <div className="absolute left-0 top-[calc(100vh+37.3svh)] aspect-[1040/1013] w-[178.8vw] lg:top-[92.5vh] lg:w-[104.5vw]" data-statue>
-          <BarPicture cell={statueCell} fit="contain" ink={INK} invert={false} source={GOD_SRC} />
-        </div>
-        <div className="absolute -left-[15vw] top-[calc(100vh+88.8svh)] aspect-[1270/893] w-[141.1vw] lg:left-[1.6vw] lg:top-[197.8vh] lg:w-[82.3vw]" data-statue>
-          <BarPicture cell={statueCell} fit="contain" ink={INK} invert={false} source={ADAM_SRC} />
+        <div className="absolute left-0 top-0" ref={statuesCut}>
+          <div className="absolute left-0 top-0" ref={statuesInCut}>
+            <div className="absolute left-0 top-[calc(100vh+37.3svh)] aspect-[1040/1013] w-[178.8vw] lg:top-[92.5vh] lg:w-[104.5vw]" data-statue>
+              <BarPicture cell={statueCell} fit="contain" ink={INK} invert={false} source={GOD_SRC} />
+            </div>
+            <div className="absolute -left-[15vw] top-[calc(100vh+88.8svh)] aspect-[1270/893] w-[141.1vw] lg:left-[1.6vw] lg:top-[197.8vh] lg:w-[82.3vw]" data-statue>
+              <BarPicture cell={statueCell} fit="contain" ink={INK} invert={false} source={ADAM_SRC} />
+            </div>
+          </div>
         </div>
       </div>
       <div className="relative z-[2] overflow-hidden rounded-[max(2.4rem,18px)] px-[var(--g)]" ref={panel} style={vars}>
