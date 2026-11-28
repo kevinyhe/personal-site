@@ -231,6 +231,8 @@ export function createKoiPair(img: HTMLImageElement, screenW: number, screenH: n
   let sFrom = 0;
   let sEnd = 1;
   let span = 1;
+  /** Where the head stops, both fish off the right edge. */
+  let sGone = 1;
   /** Canvas px to a screen px. */
   let k = 1;
 
@@ -302,6 +304,7 @@ export function createKoiPair(img: HTMLImageElement, screenW: number, screenH: n
     sFrom = along[Math.round(SAMPLES / pieces)];
     sEnd = along[Math.round((SAMPLES * (pieces - 1)) / pieces)];
     span = (total - sFrom) / Math.max(1, sEnd - sFrom);
+    sGone = sFrom + (sEnd - sFrom) * span;
   };
 
   const out = { x: 0, y: 0, a: 0 };
@@ -560,6 +563,8 @@ export function createKoiPair(img: HTMLImageElement, screenW: number, screenH: n
     swim = sw;
     canvasTop = c;
     to = tipAt();
+    // Gone and at rest: the canvas is empty water wherever the page puts it.
+    if (to === sGone && head === sGone && speed === 0) return;
     dirty = true;
   };
 

@@ -67,6 +67,7 @@ function RowLink({ p, className, children }: { p: Project; className: string; ch
 export default function WorkIndex(): JSX.Element {
   const sectionRef = useRef<HTMLElement | null>(null);
   const koiRef = useRef<HTMLCanvasElement | null>(null);
+  const koiTrackRef = useRef<HTMLDivElement | null>(null);
   const idea = useIdea();
 
   // The koi: two of them, through the same bar shader as the band's
@@ -77,7 +78,8 @@ export default function WorkIndex(): JSX.Element {
     if (!tvUp) return undefined;
     const canvas = koiRef.current;
     const section = sectionRef.current;
-    if (!canvas || !section) return undefined;
+    const track = koiTrackRef.current;
+    if (!canvas || !section || !track) return undefined;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let gone = false;
     let bar: BarCanvas | null = null;
@@ -140,7 +142,10 @@ export default function WorkIndex(): JSX.Element {
       ctx = gsap.context(() => {
         // Where the section and the koi canvas are, every scroll step from
         // the layer's top (a screen above the section) reaching the bottom
-        // of the screen to the section leaving the top. koi.ts lays Luke's
+        // of the screen to the layer's bottom leaving the top. (It stopped
+        // at the section's bottom, 0.84 screens into the hold, before the
+        // fish were off on a screen wider than 16:10: the follower's tail
+        // stayed on the right edge beside the robot.) koi.ts lays Luke's
         // stroke on the section and times the fish off where it is. Through
         // the hold the stroke is put back by what has been scrolled since it
         // started, so it stands still, while the fish are still timed off
@@ -199,6 +204,7 @@ export default function WorkIndex(): JSX.Element {
         ScrollTrigger.create({
           trigger: section,
           start: () => `top bottom+=${window.innerHeight}`,
+          endTrigger: track,
           end: "bottom top",
           onUpdate: place,
           onRefresh: place,
@@ -258,7 +264,7 @@ export default function WorkIndex(): JSX.Element {
           that cut them at the top on the first crest. The next section,
           Skills, is above this one (same z-30, later on the page), so the
           overrun shows only where that section is see-through. */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 top-0 lg:bottom-[-160vh] lg:top-[-100vh]">
+      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 top-0 lg:bottom-[-160vh] lg:top-[-100vh]" ref={koiTrackRef}>
         <canvas className="sticky top-0 block h-screen w-full" ref={koiRef} />
       </div>
 
