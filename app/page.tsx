@@ -13,6 +13,12 @@ import { BELOWS } from "@/components/below/list";
 import TreeTuner from "@/components/TreeTuner";
 import ValleyTransition from "@/components/ValleyTransition";
 import { preloadCrtAssets } from "@/components/crtAssets";
+import { PERSON_JSON_LD } from "@/components/siteMeta";
+import type { Metadata } from "next";
+
+export const metadata: Metadata = { alternates: { canonical: "/" } };
+
+const personJsonLd = JSON.stringify(PERSON_JSON_LD).replace(/</g, "\\u003c");
 
 export default async function Home({ searchParams }: { searchParams: Promise<{ below?: string }> }) {
   preloadCrtAssets();
@@ -24,6 +30,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ b
     // No data-home-lock any more: the home page scrolls now (the CRT scene
     // lives on scroll). HeroIntro still blocks wheel/touch during the intro.
     <div>
+      <script dangerouslySetInnerHTML={{ __html: personJsonLd }} type="application/ld+json" />
       {/* Renders nothing unless the URL carries ?tune. Visit /?tune to place
           the tree, then Freeze to get the lines that bake it in. */}
       <TreeTuner />

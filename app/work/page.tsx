@@ -6,6 +6,7 @@ export const metadata: Metadata = {
   title: "Work — Kevin He",
   description:
     "Work by Kevin He: The Actually Company, Founders Inc., VEX 82855Z, and a few hackathon builds.",
+  alternates: { canonical: "/work" },
 };
 
 /**

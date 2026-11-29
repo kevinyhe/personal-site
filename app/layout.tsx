@@ -3,6 +3,7 @@ import { Inter, JetBrains_Mono } from "next/font/google";
 import localFont from "next/font/local";
 import SiteBackground from "@/components/SiteBackground";
 import SmoothScroll from "@/components/SmoothScroll";
+import { SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/components/siteMeta";
 import "./globals.css";
 
 // The mono, for design 03 and the captions in 02.
@@ -53,25 +54,29 @@ const displaySerif = localFont({
   ],
 });
 
-const TITLE = "Kevin He";
-const DESCRIPTION =
-  "Kevin He writes software for things that move: robot autonomy, embedded firmware, and the tooling around both.";
-
 export const metadata: Metadata = {
-  title: TITLE,
-  description: DESCRIPTION,
-  icons: { icon: "/icon.svg" },
+  metadataBase: new URL(SITE_URL),
+  title: SITE_NAME,
+  description: SITE_DESCRIPTION,
+  applicationName: SITE_NAME,
+  authors: [{ name: SITE_NAME, url: SITE_URL }],
+  creator: SITE_NAME,
+  icons: { icon: "/icon.svg", apple: "/apple-icon.png" },
   openGraph: {
-    title: TITLE,
-    description: DESCRIPTION,
-    siteName: TITLE,
-    type: "website",
+    type: "profile",
+    firstName: "Kevin",
+    lastName: "He",
+    username: "kevinyhe",
+    title: SITE_NAME,
+    description: SITE_DESCRIPTION,
+    siteName: SITE_NAME,
     locale: "en_CA",
   },
   twitter: {
-    card: "summary",
-    title: TITLE,
-    description: DESCRIPTION,
+    card: "summary_large_image",
+    title: SITE_NAME,
+    description: SITE_DESCRIPTION,
+    creator: "@kevinyhe1",
   },
 };
 

@@ -7,6 +7,7 @@ export const metadata: Metadata = {
   title: "Contact — Kevin He",
   description:
     "Reach Kevin He by email, or find him on GitHub, LinkedIn, X and Instagram.",
+  alternates: { canonical: "/contact" },
 };
 
 /** Same curve and dimming as the /work and /info rows; see app/work/page.tsx. */
