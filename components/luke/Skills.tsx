@@ -70,9 +70,11 @@ import { NEAR, useNear } from "@/components/useNear";
 const WORDS_IN: [number, number] = [0.25, 0.7];
 const WORD = 0.16;
 /** The robot's drive from off the right edge to its place, eased out on
- *  a sine: coming in at an easy pace and slowing to a stop. The sentence
- *  is gone by about 2.1. */
-const DRIVE: [number, number] = [0.95, 2.45];
+ *  a sine: coming in at an easy pace and slowing to a stop. It starts
+ *  once the koi are off that edge: by 1.15 screens into the hold up to
+ *  2.1:1, 1.25 at 21:9. (From 0.95 the follower's tail was still going
+ *  off as the robot's front came in, on anything wider than 16:10.) */
+const DRIVE: [number, number] = [1.2, 2.45];
 /** Its turn on the spot: from here to the drive's end it gets up to
  *  TURN_RATE, and keeps it as long as the page scrolls. */
 const TURN_IN = 0.45;
