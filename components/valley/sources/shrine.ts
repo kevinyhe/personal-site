@@ -30,7 +30,7 @@ import type { CanvasSource } from "../barShader";
 // discards, so the landscape behind shows through the precinct instead of the
 // precinct sitting on a slab.
 
-type ShrineOptions = { seed: number; width: number; height: number };
+export type ShrineOptions = { seed: number; width: number; height: number };
 
 /** Sun elevation and bearing, in the scene's own units. */
 const KEY_DIR = new THREE.Vector3(-0.55, 0.62, 0.56).normalize();
@@ -606,7 +606,7 @@ let precinctsMade = 0;
  */
 let sharedRenderer: { renderer: THREE.WebGLRenderer; users: number; width: number; height: number } | null = null;
 
-function acquireRenderer(w: number, h: number): THREE.WebGLRenderer {
+function acquireRenderer(): THREE.WebGLRenderer {
   if (!sharedRenderer) {
     const renderer = new THREE.WebGLRenderer({
       canvas: document.createElement("canvas"),
@@ -626,12 +626,15 @@ function acquireRenderer(w: number, h: number): THREE.WebGLRenderer {
     sharedRenderer = { renderer, users: 0, width: 0, height: 0 };
   }
   sharedRenderer.users += 1;
-  if (w > sharedRenderer.width || h > sharedRenderer.height) {
-    sharedRenderer.width = Math.max(sharedRenderer.width, w);
-    sharedRenderer.height = Math.max(sharedRenderer.height, h);
-    sharedRenderer.renderer.setSize(sharedRenderer.width, sharedRenderer.height, false);
-  }
   return sharedRenderer.renderer;
+}
+
+function growRendererToFit(w: number, h: number): void {
+  if (!sharedRenderer) throw new Error("shrine: no renderer to grow");
+  if (w <= sharedRenderer.width && h <= sharedRenderer.height) return;
+  sharedRenderer.width = Math.max(sharedRenderer.width, w);
+  sharedRenderer.height = Math.max(sharedRenderer.height, h);
+  sharedRenderer.renderer.setSize(sharedRenderer.width, sharedRenderer.height, false);
 }
 
 function releaseRenderer(): void {
@@ -647,8 +650,8 @@ function render(
   build: (scene: THREE.Scene) => { position: THREE.Vector3; target: THREE.Vector3 },
 ): CanvasSource {
   const canvas = document.createElement("canvas");
-  const w = Math.max(2, Math.round(options.width));
-  const h = Math.max(2, Math.round(options.height));
+  let w = Math.max(2, Math.round(options.width));
+  let h = Math.max(2, Math.round(options.height));
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext("2d");
@@ -661,7 +664,8 @@ function render(
 
   let renderer: THREE.WebGLRenderer | null = null;
   try {
-    renderer = acquireRenderer(w, h);
+    renderer = acquireRenderer();
+    growRendererToFit(w, h);
   } catch (error) {
     console.warn("shrine: WebGL unavailable", error);
     return {
@@ -695,6 +699,7 @@ function render(
   const swung = new THREE.Vector3();
   const draw = (timeSec: number) => {
     if (!renderer) return;
+    growRendererToFit(w, h);
     const a = Math.sin((timeSec / SWING_PERIOD) * Math.PI * 2) * SWING;
     swung
       .copy(keyDir)
@@ -726,6 +731,15 @@ function render(
       lastSlot = slot;
       draw(timeSec);
       return true;
+    },
+    resize: (width: number, height: number) => {
+      w = Math.max(2, Math.round(width));
+      h = Math.max(2, Math.round(height));
+      canvas.width = w;
+      canvas.height = h;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      lastSlot = -Infinity;
     },
     dispose: () => {
       scene.traverse((obj) => {

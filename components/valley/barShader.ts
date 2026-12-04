@@ -51,6 +51,8 @@ export type CanvasSource = {
   update?: (timeSec: number, dtSec: number) => void | boolean;
   ready?: Promise<void>;
   dispose?: () => void;
+  // Takes a new pixel size and leaves the canvas blank: the next update() draws it.
+  resize?: (width: number, height: number) => void;
   animated: boolean;
   // For a source drawn from a clip: the engine plays it on the same terms as
   // its own video layers.

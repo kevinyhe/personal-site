@@ -8,6 +8,7 @@ import { GROUND, INK } from "@/components/luke/theme";
 import { useTvUp } from "@/components/tvUp";
 import { cloud as paletteCloud, css, ground as paletteGround, setPalette } from "@/components/cloudPalette";
 import { heldFor } from "@/components/luke/hold";
+import { useMedia } from "@/components/luke/work-data";
 import { useIdea } from "@/components/ideas/idea";
 import Flock from "@/components/ideas/i06/Flock";
 
@@ -67,6 +68,13 @@ const CLIP_ASPECT = 768 / 1256;
 /** Where the body of a cloud sits in its frame (measured on claudes_02). */
 const CORE_X = 0.52;
 const CORE_Y = 0.4;
+/**
+ * The bank is laid out on a stage this shape (width over height), as tall as
+ * the screen and centred on it. On a narrower window the screen shows the
+ * middle of the stage: sized by the window's own width there, the clouds
+ * were too short to close over the screen.
+ */
+const STAGE_ASPECT = 1.6;
 
 type Key = [p: number, x: number, y: number];
 
@@ -259,6 +267,7 @@ export default function Passage(): JSX.Element {
   const birdsRef = useRef<HTMLCanvasElement | null>(null);
   const groundRef = useRef<HTMLDivElement | null>(null);
   const tvUp = useTvUp();
+  const wide = useMedia(`(min-width: ${NARROW}px)`);
   // Idea 6 draws its own flock (ideas/i06) instead of the bird clip.
   const clipBirds = useIdea() !== 6;
 
@@ -272,16 +281,26 @@ export default function Passage(): JSX.Element {
     // The statement's stage, hidden while the bank is closed over it.
     const stage = track?.parentElement?.querySelector<HTMLElement>("[data-statement-stage]") ?? null;
     if (!cloudCanvas || !birdCanvas || !groundEl || !track) return undefined;
-    if (window.innerWidth < NARROW) return undefined;
+    if (!wide) return undefined;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return undefined;
 
     const w = window.innerWidth;
-    const h = window.innerHeight;
     const cell = w / BARS_ACROSS;
+    const stageWidthsPerScreen = (): number =>
+      Math.max(1, (STAGE_ASPECT * cloudCanvas.clientHeight) / cloudCanvas.clientWidth);
+    const stageToScreenPercent = (stagePercent: number, stageWidths: number): number =>
+      stagePercent * stageWidths + 50 * (1 - stageWidths);
+    const cloudBox = (c: Cloud): { width: string; height: string } => {
+      const screens = c.width * stageWidthsPerScreen();
+      return {
+        width: `${screens * 100}%`,
+        height: `${((screens * cloudCanvas.clientWidth * CLIP_ASPECT) / cloudCanvas.clientHeight) * 100}%`,
+      };
+    };
     const configs = CLOUDS.map((c): BarLayerConfig => {
       const hPx = c.width * w * CLIP_ASPECT;
       return {
-        x: "0%", y: "0%", width: `${c.width * 100}%`, height: `${(hPx / h) * 100}%`,
+        x: "0%", y: "0%", ...cloudBox(c),
         blackPoint: 255, whitePoint: 70, threshold: 255,
         xSquares: Math.round((c.width * w) / cell), ySquares: Math.round(hPx / (1.5 * cell)),
         maxSquareWidth: "0%", bgOpacity: 0, fillOpacity: 0, mirrorX: c.mirror,
@@ -344,6 +363,7 @@ export default function Passage(): JSX.Element {
         clouds?.setColors(hexToRgb(GROUND), paletteCloud(t));
       }
       const settle = glide(ramp(p, SETTLE[0], SETTLE[1]));
+      const stageWidths = stageWidthsPerScreen();
       CLOUDS.forEach((c, i) => {
         const cfg = configs[i];
         const [cx, cy] = along(c.path, p);
@@ -358,7 +378,7 @@ export default function Passage(): JSX.Element {
           x += c.pan * pan;
           x = lo + ((((x - lo) % period) + period) % period);
         }
-        cfg.x = `${x}%`;
+        cfg.x = `${stageToScreenPercent(x, stageWidths)}%`;
         cfg.y = `${cy - hPct * CORE_Y}%`;
         const on = ramp(p, c.grow[0], c.grow[1]);
         const weight = on * on * (1 - (1 - c.rest) * settle);
@@ -408,14 +428,22 @@ export default function Passage(): JSX.Element {
         });
       }
     };
+    const onResize = () => {
+      CLOUDS.forEach((c, i) => {
+        Object.assign(configs[i], cloudBox(c));
+      });
+      onScroll();
+    };
     read();
     window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
+    window.addEventListener("resize", onResize);
     return () => {
       cancelAnimationFrame(raf);
       if (layer) layer.style.visibility = "";
+      groundEl.style.opacity = "";
+      groundEl.style.backgroundColor = "";
       window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
+      window.removeEventListener("resize", onResize);
       if (stage) {
         stage.style.visibility = "";
         stage.style.opacity = "";
@@ -425,8 +453,10 @@ export default function Passage(): JSX.Element {
       birds?.destroy();
       flock?.dispose();
     };
-  }, [tvUp, clipBirds]);
+  }, [tvUp, clipBirds, wide]);
 
+  // Keyed on the breakpoint: a canvas whose engine was destroyed cannot take a new one.
+  const canvasKey = wide ? "wide" : "narrow";
   return (
     // The track: from 20vh into the statement to a screen past the end of
     // Skills, above the statement and under Work's and Skills' type. That
@@ -439,8 +469,8 @@ export default function Passage(): JSX.Element {
     <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 -bottom-[100vh] top-[20vh] z-20">
       <div className="sticky top-0 h-[100vh] w-full">
         <div className="absolute inset-0 opacity-0" ref={groundRef} />
-        <canvas className="absolute inset-0 block h-full w-full" ref={cloudsRef} />
-        <canvas className="absolute inset-0 block h-full w-full" ref={birdsRef} />
+        <canvas className="absolute inset-0 block h-full w-full" key={`clouds-${canvasKey}`} ref={cloudsRef} />
+        <canvas className="absolute inset-0 block h-full w-full" key={`birds-${canvasKey}`} ref={birdsRef} />
         {clipBirds ? null : <Flock />}
       </div>
     </div>

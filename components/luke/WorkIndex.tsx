@@ -55,6 +55,16 @@ const smooth = (x: number): number => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 
 /** The rules between rows: the type's own colour, faint, so they turn with it. */
 const HAIRLINE = "color-mix(in srgb, currentColor 18%, transparent)";
 
+/**
+ * Bars sized in screen widths, not pixels: 200 across a wide screen, so 1920
+ * draws what 960 does, twice the size. At a fixed 4.8px the big screen got
+ * twice as many bars, each too thin for the fish to read as one shape.
+ */
+function koiGrid(screenWidth: number, screenHeight: number): { xSquares: number; ySquares: number } {
+  const columns = screenWidth < 1024 ? Math.round(screenWidth / 4) : 200;
+  return { xSquares: columns, ySquares: Math.round((columns * screenHeight) / screenWidth) };
+}
+
 function RowLink({ p, className, children }: { p: Project; className: string; children: ReactNode }): JSX.Element {
   if (!p.href) return <span className={className}>{children}</span>;
   return (
@@ -93,11 +103,6 @@ export default function WorkIndex(): JSX.Element {
       const w = window.innerWidth;
       const h = window.innerHeight;
       const pair = createKoiPair(img, w, h);
-      // Bars sized in screen widths, not pixels: 200 across a wide screen,
-      // so 1920 draws what 960 does, twice the size. At a fixed 4.8px the
-      // big screen got twice as many bars, each too thin for the fish to
-      // read as one shape.
-      const cols = w < 1024 ? Math.round(w / 4) : 200;
       const config: BarLayerConfig = {
         x: "0%",
         y: "0%",
@@ -107,8 +112,7 @@ export default function WorkIndex(): JSX.Element {
         blackPoint: 215,
         whitePoint: 40,
         threshold: 255,
-        xSquares: cols,
-        ySquares: Math.round((cols * h) / w),
+        ...koiGrid(w, h),
         bgOpacity: 0,
         fillOpacity: 1,
       };
@@ -212,6 +216,7 @@ export default function WorkIndex(): JSX.Element {
       }, section);
       onResize = () => {
         pair.resize(window.innerWidth, window.innerHeight);
+        Object.assign(config, koiGrid(window.innerWidth, window.innerHeight));
         settledAt = NaN;
         bar?.redraw();
       };

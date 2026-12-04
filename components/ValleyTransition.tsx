@@ -18,10 +18,12 @@ import {
   createLanternPair,
   createPagodaTower,
   createToriiGate,
+  type ShrineOptions,
 } from "@/components/valley/sources/shrine";
 import { sceneFx } from "@/components/sceneFx";
 import { BAND, BLOSSOM } from "@/components/bandColours";
 import { useTvUp } from "@/components/tvUp";
+import { useMedia } from "@/components/luke/work-data";
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -142,6 +144,46 @@ const SCENE_DROP = 55;
 const SHUT_BEGINS = 0.22;
 const PICTURE_SCALE = 0.3;
 
+/** The most pixels a building is rendered at; past it the render is scaled down whole. */
+const PRECINCT_MAX = { width: 980, height: 1200 };
+/** The window shape (width over height) the buildings' boxes were placed for. */
+const PLACED_FOR_ASPECT = 1.6;
+
+type SceneBox = { w: number; h: number };
+
+/**
+ * A building's box as placed, in % of the scene's height. `groundAt` is where
+ * the land meets the building: the box's foot for one standing on the slope,
+ * the front crest for one standing behind it.
+ */
+type PrecinctPlace = { y: number; height: number; groundAt: number };
+
+/** The front hill's crest under each building that stands behind it, in % of the scene's height. */
+const FRONT_CREST_UNDER = { toriiLeft: 67.1, gate: 69.1, lanterns: 72.9 };
+
+/**
+ * In a window narrower than the boxes were placed for, a box that kept its
+ * height would be too slim for its building, and the render would be cut off
+ * at the box's sides. The box keeps its shape and shrinks with the window's
+ * width instead, about its ground line.
+ */
+function fitPrecinctBox(config: BarLayerConfig, place: PrecinctPlace, box: SceneBox): void {
+  const windowAspect = box.w / (box.h * (100 / BLOCK_VH));
+  const fit = Math.min(1, windowAspect / PLACED_FOR_ASPECT);
+  const height = place.height * fit;
+  const shareAboveGround = (place.groundAt - place.y) / place.height;
+  config.height = `${height}%`;
+  config.y = `${place.groundAt - shareAboveGround * height}%`;
+}
+
+/** A building is rendered at the size of its layer's box, so its picture is never stretched into it. */
+function precinctSize(config: BarLayerConfig, box: SceneBox): { width: number; height: number } {
+  const width = (parseFloat(String(config.width)) / 100) * box.w;
+  const height = (parseFloat(String(config.height)) / 100) * box.h;
+  const fit = Math.min(1, PRECINCT_MAX.width / width, PRECINCT_MAX.height / height);
+  return { width: Math.round(width * fit), height: Math.round(height * fit) };
+}
+
 export default function ValleyTransition() {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const farRef = useRef<HTMLCanvasElement | null>(null);
@@ -252,6 +294,7 @@ export default function ValleyTransition() {
   // cherry tree and four videos, and none of it should compete with the
   // hero's own scene while the reader is still looking at the hero.
   const tvUp = useTvUp();
+  const wide = useMedia(`(min-width: ${BREAKPOINT}px)`);
   // Waits for the hero (tvUp.ts) so it does not slow the TV loading.
   useEffect(() => {
     if (!tvUp) return undefined;
@@ -264,15 +307,17 @@ export default function ValleyTransition() {
     let sources: CanvasSource[] = [];
     let disposed = false;
     let context: gsap.Context | null = null;
+    let sceneResized: ResizeObserver | null = null;
+
+    const sceneBox = (): SceneBox => ({
+      w: nearCanvas.offsetWidth || window.innerWidth,
+      h: nearCanvas.offsetHeight || window.innerHeight * 2,
+    });
 
     const build = () => {
       if (disposed || engines.length) return;
-      const wide = window.innerWidth >= BREAKPOINT;
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const box = {
-        w: nearCanvas.offsetWidth || window.innerWidth,
-        h: nearCanvas.offsetHeight || window.innerHeight * 2,
-      };
+      let box = sceneBox();
       // The reference's own `o`: a third of the frame on a desktop, two
       // thirds on a phone.
       const birdSpan = wide ? 33.33 : 66.66;
@@ -478,11 +523,34 @@ export default function ValleyTransition() {
                 src.update?.(0, 0);
               }),
               dispose: src.dispose,
+              resize: (width: number, height: number) => {
+                src.resize?.(width, height);
+                src.update?.(0, 0);
+              },
             };
-      const add = (src: CanvasSource, config: BarLayerConfig): BarLayer => {
+      const add = (src: CanvasSource, config: BarLayerConfig): Extract<BarLayer, { type: "canvas" }> => {
         const kept = still(src);
         sources.push(kept);
         return { type: "canvas", source: kept, config };
+      };
+      const precincts: { source: CanvasSource; config: BarLayerConfig; place: PrecinctPlace }[] = [];
+      const footOf = (config: BarLayerConfig): number =>
+        parseFloat(String(config.y)) + parseFloat(String(config.height));
+      const precinct = (
+        create: (options: ShrineOptions) => CanvasSource,
+        seed: number,
+        config: BarLayerConfig,
+        groundAt: number,
+      ): BarLayer => {
+        const place = {
+          y: parseFloat(String(config.y)),
+          height: parseFloat(String(config.height)),
+          groundAt,
+        };
+        fitPrecinctBox(config, place, box);
+        const layer = add(create({ seed, ...precinctSize(config, box) }), config);
+        precincts.push({ source: layer.source, config, place });
+        return layer;
       };
 
       const common = {
@@ -523,47 +591,12 @@ export default function ValleyTransition() {
                 // Behind the front hill: the two torii, the lanterns. Then the front hill. Then, standing on it in
                 // full view, the hall on the left and the big pagoda on
                 // the right.
-                add(
-                  createToriiGate({
-                    seed: 47,
-                    width: Math.round(box.w * 0.14),
-                    height: Math.round(box.h * 0.16),
-                  }),
-                  toriiLeft,
-                ),
-                add(
-                  createToriiGate({
-                    seed: 71,
-                    width: Math.round(box.w * 0.14),
-                    height: Math.round(box.h * 0.16),
-                  }),
-                  gate,
-                ),
-                add(
-                  createLanternPair({
-                    seed: 83,
-                    width: Math.round(box.w * 0.12),
-                    height: Math.round(box.h * 0.08),
-                  }),
-                  lanterns,
-                ),
+                precinct(createToriiGate, 47, toriiLeft, FRONT_CREST_UNDER.toriiLeft),
+                precinct(createToriiGate, 71, gate, FRONT_CREST_UNDER.gate),
+                precinct(createLanternPair, 83, lanterns, FRONT_CREST_UNDER.lanterns),
                 add(createFrontMass(`${ASSETS}/intro_mountain.png`, 82), nearFront),
-                add(
-                  createPagodaTower({
-                    seed: 41,
-                    width: Math.min(980, Math.round(box.w * 0.383)),
-                    height: Math.min(1200, Math.round(box.h * 0.44)),
-                  }),
-                  pagoda,
-                ),
-                add(
-                  createHall({
-                    seed: 59,
-                    width: Math.round(box.w * 0.24),
-                    height: Math.round(box.h * 0.2),
-                  }),
-                  hall,
-                ),
+                precinct(createPagodaTower, 41, pagoda, footOf(pagoda)),
+                precinct(createHall, 59, hall, footOf(hall)),
               ]
             : []),
           video("birds_04.mp4", birdsNear),
@@ -580,6 +613,19 @@ export default function ValleyTransition() {
       const repaint = () => {
         for (const e of engines) e.redraw({ reupload: false });
       };
+
+      sceneResized = new ResizeObserver(() => {
+        const next = sceneBox();
+        if (next.w === box.w && next.h === box.h) return;
+        box = next;
+        for (const { source, config, place } of precincts) {
+          fitPrecinctBox(config, place, box);
+          const { width, height } = precinctSize(config, box);
+          source.resize?.(width, height);
+        }
+        for (const e of engines) e.redraw();
+      });
+      sceneResized.observe(nearCanvas);
 
       context = gsap.context(() => {
         // The reference's own scroll tweens, on its own triggers.
@@ -662,14 +708,18 @@ export default function ValleyTransition() {
     return () => {
       disposed = true;
       io.disconnect();
+      sceneResized?.disconnect();
       context?.revert();
       for (const e of engines) e.destroy();
       engines.length = 0;
       for (const src of sources) src.dispose?.();
       sources = [];
     };
-  }, [tvUp]);
+  }, [tvUp, wide]);
 
+  // Keyed on the breakpoint: the layer list differs across it, and a canvas
+  // whose engine was destroyed cannot take a new one.
+  const sceneKey = wide ? "wide" : "narrow";
   return (
     <div
       className="relative"
@@ -704,6 +754,7 @@ export default function ValleyTransition() {
         aria-hidden="true"
         className="pointer-events-none absolute inset-x-0 z-0 block w-full"
         data-valley-scene="far"
+        key={`far-${sceneKey}`}
         style={{
           top: `${LEAD_VH + SCENE_DROP}vh`,
           height: `${BLOCK_VH}vh`,
@@ -717,6 +768,7 @@ export default function ValleyTransition() {
         aria-hidden="true"
         className="pointer-events-none absolute inset-x-0 z-[2] block w-full"
         data-valley-scene="near"
+        key={`near-${sceneKey}`}
         style={{
           top: `${LEAD_VH + SCENE_DROP}vh`,
           height: `${BLOCK_VH}vh`,
